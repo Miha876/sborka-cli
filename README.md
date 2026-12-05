@@ -50,15 +50,24 @@ sborka push --dry-run
 sborka push
 ```
 
-## Quick install (Windows, PowerShell)
+## Installation (Windows)
+
+### 1. Windows Installer (`.exe`) — recommended for beginners
+
+1. Open the [latest GitHub Release](https://github.com/Miha876/sborka-cli/releases/latest).
+2. Download `sborka-cli_<version>_x64-setup.exe` and run it.
+3. Follow the installer wizard — it installs `sborka.exe` into `%LOCALAPPDATA%\sborka\bin`, adds it to your user `PATH` (no administrator rights required), and registers an uninstaller in Windows Apps & Features.
+4. Open a new terminal window and run `sborka --version`.
+
+### 2. PowerShell (1 command)
 
 ```powershell
 irm https://raw.githubusercontent.com/Miha876/sborka-cli/main/install.ps1 | iex
 ```
 
-The installer downloads the latest `sborka.exe` into `%LOCALAPPDATA%\sborka\bin`, adds it to your user `PATH` (no administrator rights required), and prints the installed version. Restart your terminal after installation.
+The script downloads the latest `sborka.exe` into `%LOCALAPPDATA%\sborka\bin`, adds it to your user `PATH` (no administrator rights required), and prints the installed version. Restart your terminal after installation.
 
-## Install from GitHub Releases
+### 3. Portable (`.zip`)
 
 1. Open the [latest GitHub Release](https://github.com/Miha876/sborka-cli/releases/latest).
 2. Download `sborka-cli_<version>_x64-windows.zip`.
