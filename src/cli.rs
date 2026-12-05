@@ -2,15 +2,20 @@ use clap::{Parser, Subcommand};
 
 use crate::i18n::Lang;
 
-/// СБОРКА CLI — дружелюбный мини-VCS для учеников онлайн-школы «СБОРКА».
+/// SBORKA CLI — локальный контроль версий и синхронизация со СБОРКА Болт.
 #[derive(Debug, Parser)]
 #[command(
     name = "sborka",
     version,
-    about = "Дружелюбный мини-VCS для учеников онлайн-школы «СБОРКА»",
-    long_about = "СБОРКА (sborka) — упрощённый, понятный аналог Git без пугающих ошибок.\nСохраняй версии проекта, смотри отличия, откатывайся и отправляй работы на платформу."
+    disable_version_flag = true,
+    about = "SBORKA CLI — local version control and Bolt sync",
+    long_about = "sborka — lightweight version control CLI for SBORKA Bolt.\nTrack snapshots, inspect diffs, restore versions, and push projects."
 )]
 pub struct Cli {
+    /// Показать версию / Print version
+    #[arg(short = 'v', short_alias = 'V', long = "version", action = clap::ArgAction::Version)]
+    _version: Option<bool>,
+
     /// Язык интерфейса / Interface language (ru | en)
     #[arg(long, value_enum, default_value_t = Lang::Ru, global = true)]
     pub lang: Lang,
