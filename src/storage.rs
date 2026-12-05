@@ -36,10 +36,12 @@ pub struct Repository {
 
 impl Repository {
     /// Finds a `.sborka` repository starting at `start_dir` and walking upward.
+    /// Requires `.sborka/config.json` so a global `~/.sborka` directory containing only `auth.json`
+    /// is never mistaken for a repository.
     pub fn open(start_dir: &Path) -> Result<Self> {
         let mut current = start_dir.to_path_buf();
         loop {
-            if current.join(SBORKA_DIR).is_dir() {
+            if current.join(SBORKA_DIR).join(CONFIG_FILE).is_file() {
                 return Ok(Self { root: current });
             }
             if !current.pop() {
@@ -350,5 +352,29 @@ mod tests {
         assert_eq!(loaded.url, "https://example.com");
         assert_eq!(loaded.token, "sbk_tok");
         assert_eq!(loaded.username, None);
+    }
+
+    #[test]
+    fn repository_open_ignores_global_auth_dir_without_config() {
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let auth_path = tmp.path().join(SBORKA_DIR).join(AUTH_FILE);
+        let auth = GlobalAuth {
+            url: "https://sborka-iota.vercel.app".to_string(),
+            token: "sbk_tok".to_string(),
+            username: Some("miha".to_string()),
+        };
+        save_global_auth_to(&auth_path, &auth).expect("save global auth");
+
+        let nested = tmp.path().join("projects").join("demo");
+        fs::create_dir_all(&nested).expect("create nested dir");
+
+        assert!(matches!(
+            Repository::open(tmp.path()),
+            Err(SborkaError::NotARepository)
+        ));
+        assert!(matches!(
+            Repository::open(&nested),
+            Err(SborkaError::NotARepository)
+        ));
     }
 }
