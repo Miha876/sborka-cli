@@ -2,8 +2,8 @@
 name = "sborka-cli"
 version = "0.1.0"
 edition = "2021"
-description = "Дружелюбный мини-VCS для учеников онлайн-школы «СБОРКА»"
-authors = ["СБОРКА"]
+description = "Lightweight local version control CLI in Rust for SBORKA"
+authors = ["Miha876"]
 license = "GPL-3.0-only"
 repository = "https://github.com/Miha876/sborka-cli"
 
