@@ -27,7 +27,7 @@ pub fn run(dir: &Path, hash: String, force: bool, lang: Lang) -> Result<()> {
     if !dirty_status.is_clean() && !force {
         println!(
             "{} {}",
-            "⚠".yellow().bold(),
+            "[warn]".yellow().bold(),
             lang.t(
                 "Обнаружены несохранённые изменения:",
                 "Unsaved changes detected:"
@@ -81,7 +81,7 @@ pub fn run(dir: &Path, hash: String, force: bool, lang: Lang) -> Result<()> {
 
     println!(
         "{} {}",
-        "✓".green().bold(),
+        "[ok]".green().bold(),
         match lang {
             Lang::Ru => format!(
                 "Рабочая папка откачена к коммиту {} («{}»).",

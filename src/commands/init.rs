@@ -35,7 +35,7 @@ pub fn run(dir: &Path, name: Option<String>, author: Option<String>, lang: Lang)
 
     println!(
         "{} {}",
-        "✓".green().bold(),
+        "[ok]".green().bold(),
         match lang {
             Lang::Ru => format!(
                 "Проект {} инициализирован! Создана папка {}.",

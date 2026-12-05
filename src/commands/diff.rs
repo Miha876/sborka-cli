@@ -105,7 +105,7 @@ fn print_diff(
     if status.is_clean() {
         println!(
             "{} {}",
-            "✓".green().bold(),
+            "[ok]".green().bold(),
             lang.t("Отличий не найдено.", "No differences found.")
                 .green()
         );

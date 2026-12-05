@@ -36,7 +36,7 @@ pub fn run(dir: &Path, lang: Lang) -> Result<()> {
     if status.is_clean() {
         println!(
             "\n{} {}",
-            "✓".green().bold(),
+            "[ok]".green().bold(),
             lang.t(
                 "Рабочая папка чиста — изменений нет.",
                 "Working directory is clean — no changes."

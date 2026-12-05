@@ -14,7 +14,7 @@ pub fn run(dir: &Path, limit: Option<usize>, lang: Lang) -> Result<()> {
     if commits.is_empty() {
         println!(
             "{} {}",
-            "ℹ".cyan().bold(),
+            "[info]".cyan().bold(),
             lang.t(
                 "История коммитов пока пуста. Сделай первый коммит командой `sborka commit -m \"Начало\"`.",
                 "Commit history is empty. Create your first commit with `sborka commit -m \"Initial\"`."

@@ -30,7 +30,7 @@ pub fn run(dir: &Path, token: String, url: String, lang: Lang) -> Result<()> {
 
     println!(
         "{} {}",
-        "✓".green().bold(),
+        "[ok]".green().bold(),
         lang.t(
             "Настройки синхронизации сохранены в .sborka/config.json.",
             "Sync settings saved to .sborka/config.json."

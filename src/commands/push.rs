@@ -47,7 +47,7 @@ pub fn run(dir: &Path, dry_run: bool, lang: Lang) -> Result<()> {
     if dry_run {
         println!(
             "{} {} {}",
-            "ℹ".cyan().bold(),
+            "[info]".cyan().bold(),
             lang.t(
                 "Режим проверки (--dry-run): пакет НЕ отправлен. Эндпоинт:",
                 "Dry-run mode (--dry-run): payload NOT sent. Endpoint:"
@@ -71,7 +71,7 @@ pub fn run(dir: &Path, dry_run: bool, lang: Lang) -> Result<()> {
             let status_code = resp.status();
             println!(
                 "{} {}",
-                "✓".green().bold(),
+                "[ok]".green().bold(),
                 match lang {
                     Lang::Ru => format!(
                         "Коммит {} успешно отправлен на {} (HTTP {status_code}).",

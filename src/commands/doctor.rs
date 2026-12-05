@@ -38,7 +38,7 @@ pub fn run(dir: &Path, lang: Lang) -> Result<()> {
             } else {
                 println!(
                     "  {} {}: {} ({})",
-                    "✓".green().bold(),
+                    "[ok]".green().bold(),
                     lang.t("Версия", "Version"),
                     format!("v{current}").cyan(),
                     lang.t("актуальная", "up to date").dimmed()
@@ -48,7 +48,7 @@ pub fn run(dir: &Path, lang: Lang) -> Result<()> {
         Err(_) => {
             println!(
                 "  {} {}: {} ({})",
-                "✓".green().bold(),
+                "[ok]".green().bold(),
                 lang.t("Версия", "Version"),
                 format!("v{current}").cyan(),
                 lang.t(
@@ -71,7 +71,7 @@ pub fn run(dir: &Path, lang: Lang) -> Result<()> {
                 .unwrap_or(".sborka");
             println!(
                 "  {} {}: {} ({})",
-                "✓".green().bold(),
+                "[ok]".green().bold(),
                 lang.t("Проект (.sborka)", "Project (.sborka)"),
                 lang.t("инициализирован", "initialized").green(),
                 detail.dimmed()
@@ -81,7 +81,7 @@ pub fn run(dir: &Path, lang: Lang) -> Result<()> {
         Err(_) => {
             println!(
                 "  {} {}: {} ({})",
-                "✗".red().bold(),
+                "[err]".red().bold(),
                 lang.t("Проект (.sborka)", "Project (.sborka)"),
                 lang.t("не найден в текущей папке", "not initialized in current folder")
                     .red(),
@@ -97,7 +97,7 @@ pub fn run(dir: &Path, lang: Lang) -> Result<()> {
             let masked = mask_token(&sync.token);
             println!(
                 "  {} {}: {} | {}: {}",
-                "✓".green().bold(),
+                "[ok]".green().bold(),
                 lang.t("Сервер", "Server"),
                 sync.url.cyan(),
                 lang.t("Токен", "Token"),
@@ -108,7 +108,7 @@ pub fn run(dir: &Path, lang: Lang) -> Result<()> {
         None => {
             println!(
                 "  {} {}: {} ({}: {})",
-                "✗".red().bold(),
+                "[err]".red().bold(),
                 lang.t("Авторизация", "Auth"),
                 lang.t("токен не настроен", "token not configured").red(),
                 lang.t("URL по умолчанию", "default URL").dimmed(),
@@ -145,7 +145,7 @@ pub fn run(dir: &Path, lang: Lang) -> Result<()> {
                 };
                 println!(
                     "  {} {}: {} (HTTP 200, {})",
-                    "✓".green().bold(),
+                    "[ok]".green().bold(),
                     lang.t("Связь с сервером", "Server ping"),
                     endpoint.cyan(),
                     storage_info.green()
@@ -153,7 +153,7 @@ pub fn run(dir: &Path, lang: Lang) -> Result<()> {
             } else {
                 println!(
                     "  {} {}: {} (HTTP {status})",
-                    "✗".red().bold(),
+                    "[err]".red().bold(),
                     lang.t("Связь с сервером", "Server ping"),
                     endpoint.cyan()
                 );
@@ -162,7 +162,7 @@ pub fn run(dir: &Path, lang: Lang) -> Result<()> {
         Err(ureq::Error::Status(code, _)) => {
             println!(
                 "  {} {}: {} (HTTP {code})",
-                "✗".red().bold(),
+                "[err]".red().bold(),
                 lang.t("Связь с сервером", "Server ping"),
                 endpoint.cyan()
             );
@@ -170,7 +170,7 @@ pub fn run(dir: &Path, lang: Lang) -> Result<()> {
         Err(ureq::Error::Transport(err)) => {
             println!(
                 "  {} {}: {} ({})",
-                "✗".red().bold(),
+                "[err]".red().bold(),
                 lang.t("Связь с сервером", "Server ping"),
                 endpoint.cyan(),
                 err.to_string().red()

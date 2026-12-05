@@ -142,7 +142,7 @@ pub fn run(dir: &Path, message: String, author_override: Option<String>, lang: L
 
     println!(
         "{} {} {}",
-        "✓".green().bold(),
+        "[ok]".green().bold(),
         match lang {
             Lang::Ru => format!("Коммит {} сохранён:", id.yellow().bold()),
             Lang::En => format!("Commit {} saved:", id.yellow().bold()),

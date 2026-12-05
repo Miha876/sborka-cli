@@ -176,7 +176,7 @@ pub fn run(check_only: bool, lang: Lang) -> Result<()> {
 
     println!(
         "{} {}",
-        "ℹ".cyan().bold(),
+        "[info]".cyan().bold(),
         lang.t(
             "Проверяю наличие обновлений на GitHub...",
             "Checking GitHub for updates..."
@@ -189,7 +189,7 @@ pub fn run(check_only: bool, lang: Lang) -> Result<()> {
     if !is_newer_version(current, latest_tag) {
         println!(
             "{} {}",
-            "✓".green().bold(),
+            "[ok]".green().bold(),
             match lang {
                 Lang::Ru => format!(
                     "Установлена актуальная версия {} (последний релиз: {}).",
@@ -254,7 +254,7 @@ pub fn run(check_only: bool, lang: Lang) -> Result<()> {
 
     println!(
         "{} {}",
-        "✓".green().bold(),
+        "[ok]".green().bold(),
         match lang {
             Lang::Ru => format!(
                 "sborka успешно обновлён до версии {}!",

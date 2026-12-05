@@ -27,7 +27,7 @@ pub fn run(dir: &Path, lang: Lang) -> Result<()> {
 
     println!(
         "{} {} {}",
-        "✓".green().bold(),
+        "[ok]".green().bold(),
         lang.t("Открываю в браузере:", "Opening in browser:"),
         url.cyan()
     );
