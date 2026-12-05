@@ -76,11 +76,11 @@ pub enum Commands {
         force: bool,
     },
 
-    /// Настроить подключение к платформе СБОРКИ / Configure sync credentials
+    /// Войти в аккаунт СБОРКИ (через браузер или по токену) / Log in to SBORKA (via browser or token)
     Login {
-        /// Токен доступа / Access token
+        /// Токен доступа (если не указан — вход через браузер) / Access token (omit for browser login)
         #[arg(long)]
-        token: String,
+        token: Option<String>,
 
         /// Адрес сервера платформы / Platform server URL
         #[arg(long, default_value = crate::DEFAULT_SERVER_URL)]
@@ -118,9 +118,22 @@ mod tests {
             .expect("login without --url should parse");
         match cli.command {
             Commands::Login { token, url } => {
-                assert_eq!(token, "sbk_test_123");
+                assert_eq!(token.as_deref(), Some("sbk_test_123"));
                 assert_eq!(url, crate::DEFAULT_SERVER_URL);
                 assert_eq!(url, "https://sborka-iota.vercel.app");
+            }
+            other => panic!("expected Login command, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn login_without_token_uses_browser_mode() {
+        let cli = Cli::try_parse_from(["sborka", "login"])
+            .expect("login without --token should parse");
+        match cli.command {
+            Commands::Login { token, url } => {
+                assert_eq!(token, None);
+                assert_eq!(url, crate::DEFAULT_SERVER_URL);
             }
             other => panic!("expected Login command, got {other:?}"),
         }
@@ -139,7 +152,7 @@ mod tests {
         .expect("login with custom --url should parse");
         match cli.command {
             Commands::Login { token, url } => {
-                assert_eq!(token, "sbk_test_123");
+                assert_eq!(token.as_deref(), Some("sbk_test_123"));
                 assert_eq!(url, "https://custom.example.com");
             }
             other => panic!("expected Login command, got {other:?}"),

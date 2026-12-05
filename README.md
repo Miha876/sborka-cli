@@ -18,7 +18,7 @@ The Windows distribution is a single approximately **3.2 MB** `sborka.exe` with 
 | `log` | `[-n, --limit <number>]` | Show commit history, optionally limited to a number of entries. |
 | `diff` | `[hash] [other_hash]` | Compare the working tree with the latest commit, inspect one commit, or compare two commits. |
 | `restore` | `<hash> [-f, --force]` | Restore the working tree to a commit; `--force` allows restoring over unsaved changes. |
-| `login` | `--token <token> [--url <url>]` | Configure the access token and optional platform URL (defaults to `https://sborka-iota.vercel.app`). |
+| `login` | `[--token <token>] [--url <url>]` | Sign in via browser (default) or configure an access token manually; saves credentials globally in `~/.sborka/auth.json` (and `.sborka/config.json` inside a project). |
 | `push` | `[--dry-run]` | Push the latest commit to the platform or print its JSON payload without sending it. |
 | `update` | `[--check]` | Check for a newer GitHub Release or self-update `sborka.exe`. |
 | `doctor` | — | Run a diagnostic checklist (version, `.sborka` repo, token/URL, server ping). |
@@ -41,13 +41,21 @@ sborka diff
 sborka log --limit 5
 ```
 
-To configure submission to the school platform:
+To sign in and submit your project to the school platform:
 
 ```console
-sborka login --token <token>
+sborka login
 sborka doctor
 sborka push --dry-run
 sborka push
+```
+
+`sborka login` opens the SBORKA authentication page in your browser and saves your credentials globally in `~/.sborka/auth.json` (`%USERPROFILE%\.sborka\auth.json` on Windows), so you don't need to log in again in every project folder.
+
+If you prefer headless or manual token setup, you can pass `--token` directly:
+
+```console
+sborka login --token <token>
 ```
 
 ## Installation (Windows)

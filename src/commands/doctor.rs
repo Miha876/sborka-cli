@@ -8,7 +8,7 @@ use crate::commands::login::mask_token;
 use crate::commands::update::{fetch_latest_release, is_newer_version, USER_AGENT};
 use crate::error::Result;
 use crate::i18n::Lang;
-use crate::storage::Repository;
+use crate::storage::{load_global_auth, Repository};
 use crate::DEFAULT_SERVER_URL;
 
 pub fn run(dir: &Path, lang: Lang) -> Result<()> {
@@ -91,31 +91,45 @@ pub fn run(dir: &Path, lang: Lang) -> Result<()> {
         }
     };
 
-    // 3. Token & Server URL
-    let (server_url, token) = match config.and_then(|c| c.sync) {
-        Some(sync) => {
-            let masked = mask_token(&sync.token);
-            println!(
-                "  {} {}: {} | {}: {}",
-                "[ok]".green().bold(),
-                lang.t("Сервер", "Server"),
-                sync.url.cyan(),
-                lang.t("Токен", "Token"),
-                masked.dimmed()
-            );
-            (sync.url, Some(sync.token))
-        }
-        None => {
-            println!(
-                "  {} {}: {} ({}: {})",
-                "[err]".red().bold(),
-                lang.t("Авторизация", "Auth"),
-                lang.t("токен не настроен", "token not configured").red(),
-                lang.t("URL по умолчанию", "default URL").dimmed(),
-                DEFAULT_SERVER_URL.cyan()
-            );
-            (DEFAULT_SERVER_URL.to_string(), None)
-        }
+    // 3. Token & Server URL (local `.sborka/config.json` first, then global `~/.sborka/auth.json`)
+    let (server_url, token) = if let Some(sync) = config.and_then(|c| c.sync) {
+        let masked = mask_token(&sync.token);
+        println!(
+            "  {} {}: {} | {}: {}",
+            "[ok]".green().bold(),
+            lang.t("Сервер", "Server"),
+            sync.url.cyan(),
+            lang.t("Токен", "Token"),
+            masked.dimmed()
+        );
+        (sync.url, Some(sync.token))
+    } else if let Some(auth) = load_global_auth() {
+        let masked = mask_token(&auth.token);
+        let user_suffix = match auth.username.as_deref().filter(|u| !u.is_empty()) {
+            Some(user) => format!(" | {}: {}", lang.t("Пользователь", "User"), user.green()),
+            None => String::new(),
+        };
+        println!(
+            "  {} {}: {} | {}: {}{} ({})",
+            "[ok]".green().bold(),
+            lang.t("Сервер", "Server"),
+            auth.url.cyan(),
+            lang.t("Токен", "Token"),
+            masked.dimmed(),
+            user_suffix,
+            lang.t("глобально", "global").dimmed()
+        );
+        (auth.url, Some(auth.token))
+    } else {
+        println!(
+            "  {} {}: {} ({}: {})",
+            "[err]".red().bold(),
+            lang.t("Авторизация", "Auth"),
+            lang.t("токен не настроен", "token not configured").red(),
+            lang.t("URL по умолчанию", "default URL").dimmed(),
+            DEFAULT_SERVER_URL.cyan()
+        );
+        (DEFAULT_SERVER_URL.to_string(), None)
     };
 
     // 4. Ping <url>/api/hub/projects

@@ -17,6 +17,7 @@ pub enum SborkaError {
     EmptyMessage,
     MissingObject(String),
     HttpFailed(String),
+    AuthFailed(String),
     UpdateFailed(String),
     Io(std::io::Error),
     Json(serde_json::Error),
@@ -67,8 +68,8 @@ impl SborkaError {
                 .to_string(),
             Self::NotLoggedIn => lang
                 .t(
-                    "Синхронизация ещё не настроена.\nПодсказка: выполни `sborka login --token <токен>`.",
-                    "Sync is not configured yet.\nHint: run `sborka login --token <token>`.",
+                    "Синхронизация ещё не настроена.\nПодсказка: выполни `sborka login` (или `sborka login --token <токен>`).",
+                    "Sync is not configured yet.\nHint: run `sborka login` (or `sborka login --token <token>`).",
                 )
                 .to_string(),
             Self::InvalidUrl(url) => match lang {
@@ -102,6 +103,10 @@ impl SborkaError {
             Self::HttpFailed(details) => match lang {
                 Lang::Ru => format!("Не удалось отправить коммит на сервер: {details}"),
                 Lang::En => format!("Failed to push commit to server: {details}"),
+            },
+            Self::AuthFailed(details) => match lang {
+                Lang::Ru => format!("Ошибка авторизации: {details}"),
+                Lang::En => format!("Authentication failed: {details}"),
             },
             Self::UpdateFailed(details) => match lang {
                 Lang::Ru => format!("Не удалось обновить sborka: {details}"),

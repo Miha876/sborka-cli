@@ -6,12 +6,12 @@ use owo_colors::OwoColorize;
 use crate::error::{Result, SborkaError};
 use crate::i18n::Lang;
 use crate::model::{PushObject, PushPayload};
-use crate::storage::{bytes_to_hex, Repository};
+use crate::storage::{bytes_to_hex, resolve_sync_config, Repository};
 
 pub fn run(dir: &Path, dry_run: bool, lang: Lang) -> Result<()> {
     let repo = Repository::open(dir)?;
     let config = repo.load_config()?;
-    let sync = config.sync.ok_or(SborkaError::NotLoggedIn)?;
+    let sync = resolve_sync_config(config.sync).ok_or(SborkaError::NotLoggedIn)?;
     let commits = repo.load_commits()?;
 
     let latest = commits.last().ok_or(SborkaError::NoCommitsYet)?.clone();

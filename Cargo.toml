@@ -1,6 +1,6 @@
 [package]
 name = "sborka-cli"
-version = "0.2.3"
+version = "0.3.0"
 edition = "2021"
 description = "Lightweight local version control CLI in Rust for SBORKA"
 authors = ["Miha876"]

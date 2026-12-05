@@ -9,12 +9,19 @@ fn sborka_bin() -> &'static str {
     env!("CARGO_BIN_EXE_sborka")
 }
 
-fn run_sborka(dir: &Path, args: &[&str]) -> Output {
+fn run_sborka_with_home(dir: &Path, home: &Path, args: &[&str]) -> Output {
     Command::new(sborka_bin())
         .current_dir(dir)
+        .env("USERPROFILE", home)
+        .env("HOME", home)
         .args(args)
         .output()
         .expect("failed to execute sborka binary")
+}
+
+fn run_sborka(dir: &Path, args: &[&str]) -> Output {
+    let isolated_home = TempDir::new().expect("temp home");
+    run_sborka_with_home(dir, isolated_home.path(), args)
 }
 
 fn stdout_str(out: &Output) -> String {
@@ -263,4 +270,56 @@ fn login_without_url_uses_default_sborka_url() {
         "https://sborka-iota.vercel.app"
     );
     assert_eq!(cfg["sync"]["token"].as_str().unwrap(), "sbk_student_token");
+}
+
+#[test]
+fn global_auth_is_reused_across_projects_without_local_sync() {
+    let home = TempDir::new().expect("temp home");
+    let outside = TempDir::new().expect("outside dir");
+    let project = TempDir::new().expect("project dir");
+
+    // Login outside any .sborka repo — should save globally to ~/.sborka/auth.json
+    let out = run_sborka_with_home(
+        outside.path(),
+        home.path(),
+        &[
+            "login",
+            "--token",
+            "sbk_global_shared_token",
+            "--url",
+            "https://hub.sborka.school",
+        ],
+    );
+    assert!(
+        out.status.success(),
+        "global login outside repo failed: {}",
+        stderr_str(&out)
+    );
+    assert!(home.path().join(".sborka/auth.json").is_file());
+
+    // Initialize a separate project and commit without running login inside it
+    assert!(
+        run_sborka_with_home(project.path(), home.path(), &["init", "second-app"])
+            .status
+            .success()
+    );
+    fs::write(project.path().join("hello.txt"), "hello world\n").unwrap();
+    assert!(
+        run_sborka_with_home(project.path(), home.path(), &["commit", "-m", "Init"])
+            .status
+            .success()
+    );
+
+    // push --dry-run should automatically pick up global ~/.sborka/auth.json
+    let out = run_sborka_with_home(project.path(), home.path(), &["push", "--dry-run"]);
+    assert!(
+        out.status.success(),
+        "push --dry-run using global auth failed: {}",
+        stderr_str(&out)
+    );
+    let push_out = stdout_str(&out);
+    assert!(
+        push_out.contains("https://hub.sborka.school/api/hub/push"),
+        "expected global server URL in push output: {push_out}"
+    );
 }

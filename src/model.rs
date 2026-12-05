@@ -20,6 +20,24 @@ pub struct SyncConfig {
     pub token: String,
 }
 
+/// Global authentication credentials stored in `~/.sborka/auth.json`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GlobalAuth {
+    pub url: String,
+    pub token: String,
+    #[serde(default)]
+    pub username: Option<String>,
+}
+
+impl From<GlobalAuth> for SyncConfig {
+    fn from(auth: GlobalAuth) -> Self {
+        Self {
+            url: auth.url,
+            token: auth.token,
+        }
+    }
+}
+
 /// Metadata for a single tracked file in a commit snapshot.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FileEntry {

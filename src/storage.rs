@@ -5,12 +5,13 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use crate::error::{Result, SborkaError};
-use crate::model::{Commit, Config, FileEntry, StatusReport};
+use crate::model::{Commit, Config, FileEntry, GlobalAuth, StatusReport, SyncConfig};
 
 pub const SBORKA_DIR: &str = ".sborka";
 pub const OBJECTS_DIR: &str = "objects";
 pub const CONFIG_FILE: &str = "config.json";
 pub const COMMITS_FILE: &str = "commits.json";
+pub const AUTH_FILE: &str = "auth.json";
 pub const IGNORE_FILE: &str = ".sborkaignore";
 
 pub const DEFAULT_SBORKAIGNORE: &str = "\
@@ -220,6 +221,65 @@ pub fn default_author() -> String {
         .unwrap_or_else(|| "student".to_string())
 }
 
+/// Returns the user's home directory (`%USERPROFILE%` on Windows, `$HOME` on Unix).
+pub fn home_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    let raw = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
+    #[cfg(not(target_os = "windows"))]
+    let raw = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+
+    raw.filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
+/// Returns the default global auth file path (`~/.sborka/auth.json`).
+pub fn global_auth_path() -> Option<PathBuf> {
+    home_dir().map(|home| home.join(SBORKA_DIR).join(AUTH_FILE))
+}
+
+/// Saves global authentication credentials to an explicit path.
+pub fn save_global_auth_to(path: &Path, auth: &GlobalAuth) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let json = serde_json::to_string_pretty(auth)?;
+    fs::write(path, json)?;
+    Ok(())
+}
+
+/// Loads global authentication credentials from an explicit path.
+/// Returns `Ok(None)` if the file does not exist.
+pub fn load_global_auth_from(path: &Path) -> Result<Option<GlobalAuth>> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let content = fs::read_to_string(path)?;
+    let auth: GlobalAuth = serde_json::from_str(&content)?;
+    Ok(Some(auth))
+}
+
+/// Saves global authentication credentials to `~/.sborka/auth.json`.
+pub fn save_global_auth(auth: &GlobalAuth) -> Result<PathBuf> {
+    let path = global_auth_path().ok_or_else(|| {
+        SborkaError::Io(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "home directory not found",
+        ))
+    })?;
+    save_global_auth_to(&path, auth)?;
+    Ok(path)
+}
+
+/// Loads global authentication credentials from `~/.sborka/auth.json`, if present and valid.
+pub fn load_global_auth() -> Option<GlobalAuth> {
+    let path = global_auth_path()?;
+    load_global_auth_from(&path).ok().flatten()
+}
+
+/// Resolves sync credentials: prefers local `.sborka/config.json`, falling back to global `~/.sborka/auth.json`.
+pub fn resolve_sync_config(local_sync: Option<SyncConfig>) -> Option<SyncConfig> {
+    local_sync.or_else(|| load_global_auth().map(SyncConfig::from))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -248,5 +308,47 @@ mod tests {
         assert_eq!(report.added, vec!["add.txt"]);
         assert_eq!(report.modified, vec!["mod.txt"]);
         assert_eq!(report.deleted, vec!["del.txt"]);
+    }
+
+    #[test]
+    fn global_auth_roundtrip_and_missing_file() {
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let auth_path = tmp.path().join(SBORKA_DIR).join(AUTH_FILE);
+
+        assert_eq!(
+            load_global_auth_from(&auth_path).expect("missing auth should be Ok(None)"),
+            None
+        );
+
+        let auth = GlobalAuth {
+            url: "https://sborka-iota.vercel.app".to_string(),
+            token: "sbk_global_123".to_string(),
+            username: Some("alice".to_string()),
+        };
+        save_global_auth_to(&auth_path, &auth).expect("save global auth");
+        assert!(auth_path.is_file());
+
+        let loaded = load_global_auth_from(&auth_path)
+            .expect("load global auth")
+            .expect("auth should be Some");
+        assert_eq!(loaded, auth);
+    }
+
+    #[test]
+    fn global_auth_deserializes_without_username_field() {
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let auth_path = tmp.path().join(AUTH_FILE);
+        fs::write(
+            &auth_path,
+            r#"{"url":"https://example.com","token":"sbk_tok"}"#,
+        )
+        .unwrap();
+
+        let loaded = load_global_auth_from(&auth_path)
+            .expect("load auth")
+            .expect("some");
+        assert_eq!(loaded.url, "https://example.com");
+        assert_eq!(loaded.token, "sbk_tok");
+        assert_eq!(loaded.username, None);
     }
 }
