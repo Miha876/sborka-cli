@@ -5,6 +5,7 @@ pub mod error;
 pub mod i18n;
 pub mod ignore_walk;
 pub mod model;
+pub mod remote;
 pub mod storage;
 
 /// Default SBORKA platform URL used by `login`, `doctor`, and `open`.

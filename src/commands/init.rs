@@ -29,6 +29,7 @@ pub fn run(dir: &Path, name: Option<String>, author: Option<String>, lang: Lang)
         author: author_name.clone(),
         created_at: Utc::now(),
         sync: None,
+        remote_slug: None,
     };
 
     let (_repo, created_ignore) = Repository::init(dir, &config)?;

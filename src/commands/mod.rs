@@ -1,10 +1,13 @@
+pub mod clone;
 pub mod commit;
+pub mod completions;
 pub mod diff;
 pub mod doctor;
 pub mod init;
 pub mod log;
 pub mod login;
 pub mod open;
+pub mod pull;
 pub mod push;
 pub mod restore;
 pub mod status;

@@ -1,8 +1,11 @@
 use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Command, Output};
+use std::thread;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use tempfile::TempDir;
 
 fn sborka_bin() -> &'static str {
@@ -322,4 +325,391 @@ fn global_auth_is_reused_across_projects_without_local_sync() {
         push_out.contains("https://hub.sborka.school/api/hub/push"),
         "expected global server URL in push output: {push_out}"
     );
+}
+
+type CapturedRequest = (String, Option<String>);
+
+/// Spawns a tiny single-threaded HTTP mock server that serves a fixed sequence of
+/// `(status_line, json_body)` responses and returns `(base_url, handle)` where `handle`
+/// resolves to the captured `(request_line, auth_header)` pairs.
+fn spawn_mock_hub(
+    responses: Vec<(&'static str, String)>,
+) -> (String, thread::JoinHandle<Vec<CapturedRequest>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock hub");
+    let port = listener.local_addr().unwrap().port();
+    let base_url = format!("http://127.0.0.1:{port}");
+
+    let handle = thread::spawn(move || {
+        let mut captured = Vec::new();
+        for (status, body) in responses {
+            let (mut stream, _) = listener.accept().expect("accept client");
+            let mut reader = BufReader::new(stream.try_clone().expect("clone stream"));
+
+            let mut request_line = String::new();
+            reader.read_line(&mut request_line).expect("read request line");
+
+            let mut auth_header = None;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).expect("read header");
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    break;
+                }
+                if let Some((k, v)) = trimmed.split_once(':') {
+                    if k.eq_ignore_ascii_case("authorization") {
+                        auth_header = Some(v.trim().to_string());
+                    }
+                }
+            }
+
+            captured.push((request_line.trim().to_string(), auth_header));
+
+            let resp = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(resp.as_bytes()).expect("write response");
+            stream.flush().expect("flush response");
+        }
+        captured
+    });
+
+    (base_url, handle)
+}
+
+#[test]
+fn clone_downloads_project_and_status_is_clean() {
+    let home = TempDir::new().expect("temp home");
+    let work = TempDir::new().expect("work dir");
+
+    let payload = json!({
+        "project": {
+            "slug": "cli-alice-habit-tracker",
+            "name": "habit-tracker",
+            "description": "Track daily habits",
+            "author": { "id": "u1", "name": "Alice", "username": "alice" },
+            "updatedAt": "2026-12-05T18:30:00.000Z",
+            "latestCommit": {
+                "id": "a1b2c3d",
+                "message": "Initial version",
+                "createdAt": "2026-12-05T18:30:00.000Z",
+                "author": "alice"
+            },
+            "files": [
+                { "path": "main.py", "content": "print('hello')\n", "sha256": "ignored", "size": 15 },
+                { "path": "src/util.py", "content": "def add(a, b):\n    return a + b\n", "sha256": "ignored", "size": 30 }
+            ]
+        },
+        "commits": [
+            { "id": "a1b2c3d", "message": "Initial version", "createdAt": "2026-12-05T18:30:00.000Z", "author": "alice" }
+        ]
+    })
+    .to_string();
+
+    let (base_url, server) = spawn_mock_hub(vec![("200 OK", payload)]);
+
+    // Save global auth first.
+    let login_out = run_sborka_with_home(
+        work.path(),
+        home.path(),
+        &["login", "--token", "sbk_clone_tok", "--url", &base_url],
+    );
+    assert!(login_out.status.success(), "login failed: {}", stderr_str(&login_out));
+
+    // Clone project into default directory (`./habit-tracker`).
+    let clone_out = run_sborka_with_home(
+        work.path(),
+        home.path(),
+        &["clone", "cli-alice-habit-tracker", "--lang", "en"],
+    );
+    assert!(
+        clone_out.status.success(),
+        "clone failed: stdout={} stderr={}",
+        stdout_str(&clone_out),
+        stderr_str(&clone_out)
+    );
+    assert!(stdout_str(&clone_out).contains("[ok]"));
+
+    let requests = server.join().expect("server thread");
+    assert_eq!(requests.len(), 1);
+    assert!(
+        requests[0]
+            .0
+            .starts_with("GET /api/hub/projects/cli-alice-habit-tracker "),
+        "unexpected request: {}",
+        requests[0].0
+    );
+    assert_eq!(requests[0].1.as_deref(), Some("Bearer sbk_clone_tok"));
+
+    let cloned_dir = work.path().join("habit-tracker");
+    assert_eq!(
+        fs::read_to_string(cloned_dir.join("main.py")).unwrap(),
+        "print('hello')\n"
+    );
+    assert_eq!(
+        fs::read_to_string(cloned_dir.join("src/util.py")).unwrap(),
+        "def add(a, b):\n    return a + b\n"
+    );
+
+    let cfg: Value = serde_json::from_str(
+        &fs::read_to_string(cloned_dir.join(".sborka/config.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(cfg["project_name"].as_str().unwrap(), "habit-tracker");
+    assert_eq!(
+        cfg["remote_slug"].as_str().unwrap(),
+        "cli-alice-habit-tracker"
+    );
+    assert_eq!(cfg["sync"]["token"].as_str().unwrap(), "sbk_clone_tok");
+
+    let commits: Value = serde_json::from_str(
+        &fs::read_to_string(cloned_dir.join(".sborka/commits.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(commits.as_array().unwrap().len(), 1);
+    assert_eq!(commits[0]["id"].as_str().unwrap(), "a1b2c3d");
+
+    // Immediately after clone, `sborka status` must report a clean working tree.
+    let status_out = run_sborka_with_home(&cloned_dir, home.path(), &["status", "--lang", "en"]);
+    assert!(
+        status_out.status.success(),
+        "status failed: {}",
+        stderr_str(&status_out)
+    );
+    assert!(
+        stdout_str(&status_out).contains("Working directory is clean"),
+        "expected clean status after clone, got: {}",
+        stdout_str(&status_out)
+    );
+}
+
+#[test]
+fn clone_rejects_missing_auth_and_non_empty_dir() {
+    let home = TempDir::new().expect("temp home");
+    let work = TempDir::new().expect("work dir");
+
+    // 1. Missing auth -> friendly hint with `sborka login`
+    let out = run_sborka_with_home(work.path(), home.path(), &["clone", "some-slug", "--lang", "en"]);
+    assert!(!out.status.success());
+    assert!(
+        stderr_str(&out).contains("sborka login"),
+        "expected sborka login hint, got: {}",
+        stderr_str(&out)
+    );
+
+    // 2. Non-empty target directory -> error, existing file untouched
+    let payload = json!({
+        "project": {
+            "slug": "cli-demo",
+            "name": "demo",
+            "files": [{ "path": "a.txt", "content": "new" }]
+        },
+        "commits": []
+    })
+    .to_string();
+    let (base_url, server) = spawn_mock_hub(vec![("200 OK", payload)]);
+
+    assert!(
+        run_sborka_with_home(
+            work.path(),
+            home.path(),
+            &["login", "--token", "sbk_tok", "--url", &base_url]
+        )
+        .status
+        .success()
+    );
+
+    let existing_dir = work.path().join("existing");
+    fs::create_dir_all(&existing_dir).unwrap();
+    fs::write(existing_dir.join("keep.txt"), "do not overwrite").unwrap();
+
+    let out = run_sborka_with_home(
+        work.path(),
+        home.path(),
+        &["clone", "cli-demo", "existing", "--lang", "en"],
+    );
+    assert!(!out.status.success(), "clone into non-empty dir must fail");
+    assert_eq!(
+        fs::read_to_string(existing_dir.join("keep.txt")).unwrap(),
+        "do not overwrite"
+    );
+    assert!(!existing_dir.join("a.txt").exists());
+    let _ = server.join();
+}
+
+#[test]
+fn clone_blocks_path_traversal_without_writing_files() {
+    let home = TempDir::new().expect("temp home");
+    let work = TempDir::new().expect("work dir");
+
+    let evil_payload = json!({
+        "project": {
+            "slug": "evil-proj",
+            "name": "evil-proj",
+            "files": [
+                { "path": "ok.txt", "content": "harmless" },
+                { "path": "../escaped.txt", "content": "pwned" }
+            ]
+        },
+        "commits": []
+    })
+    .to_string();
+
+    let (base_url, server) = spawn_mock_hub(vec![("200 OK", evil_payload)]);
+
+    assert!(
+        run_sborka_with_home(
+            work.path(),
+            home.path(),
+            &["login", "--token", "sbk_tok", "--url", &base_url]
+        )
+        .status
+        .success()
+    );
+
+    let out = run_sborka_with_home(
+        work.path(),
+        home.path(),
+        &["clone", "evil-proj", "target-sub", "--lang", "en"],
+    );
+    assert!(!out.status.success(), "path traversal must be blocked");
+    assert!(
+        stderr_str(&out).contains("path traversal") || stderr_str(&out).contains("Unsafe"),
+        "expected unsafe path error, got: {}",
+        stderr_str(&out)
+    );
+    assert!(!work.path().join("escaped.txt").exists());
+    assert!(!work.path().join("target-sub/ok.txt").exists());
+    let _ = server.join();
+}
+
+#[test]
+fn pull_updates_files_deletes_removed_and_protects_dirty_tree() {
+    let home = TempDir::new().expect("temp home");
+    let work = TempDir::new().expect("work dir");
+
+    let v1_payload = json!({
+        "project": {
+            "slug": "cli-alice-app",
+            "name": "app",
+            "latestCommit": {
+                "id": "1111111",
+                "message": "v1",
+                "createdAt": "2026-12-05T18:00:00.000Z",
+                "author": "alice"
+            },
+            "files": [
+                { "path": "main.py", "content": "v1\n" },
+                { "path": "legacy/old.txt", "content": "old\n" }
+            ]
+        },
+        "commits": []
+    })
+    .to_string();
+
+    let v2_payload = json!({
+        "project": {
+            "slug": "cli-alice-app",
+            "name": "app",
+            "latestCommit": {
+                "id": "2222222",
+                "message": "v2 from hub",
+                "createdAt": "2026-12-05T19:00:00.000Z",
+                "author": "alice"
+            },
+            "files": [
+                { "path": "main.py", "content": "v2\n" },
+                { "path": "extra/new.txt", "content": "brand new\n" }
+            ]
+        },
+        "commits": []
+    })
+    .to_string();
+
+    let (base_url, server) = spawn_mock_hub(vec![("200 OK", v1_payload), ("200 OK", v2_payload)]);
+
+    assert!(
+        run_sborka_with_home(
+            work.path(),
+            home.path(),
+            &["login", "--token", "sbk_pull_tok", "--url", &base_url]
+        )
+        .status
+        .success()
+    );
+
+    // 1. Clone v1
+    let clone_out = run_sborka_with_home(work.path(), home.path(), &["clone", "cli-alice-app"]);
+    assert!(clone_out.status.success(), "clone failed: {}", stderr_str(&clone_out));
+    let app_dir = work.path().join("app");
+
+    // 2. Make local uncommitted change -> `sborka pull` without --force must fail BEFORE hitting server
+    fs::write(app_dir.join("main.py"), "local dirty edit\n").unwrap();
+    let pull_blocked = run_sborka_with_home(&app_dir, home.path(), &["pull", "--lang", "en"]);
+    assert!(!pull_blocked.status.success(), "pull should refuse dirty tree without --force");
+    assert!(
+        stdout_str(&pull_blocked).contains("[warn]"),
+        "expected [warn] output: {}",
+        stdout_str(&pull_blocked)
+    );
+    assert_eq!(
+        fs::read_to_string(app_dir.join("main.py")).unwrap(),
+        "local dirty edit\n"
+    );
+
+    // 3. `sborka pull --force` fetches v2, updates main.py, adds extra/new.txt, removes legacy/old.txt
+    let pull_ok = run_sborka_with_home(&app_dir, home.path(), &["pull", "--force", "--lang", "en"]);
+    assert!(
+        pull_ok.status.success(),
+        "pull --force failed: stdout={} stderr={}",
+        stdout_str(&pull_ok),
+        stderr_str(&pull_ok)
+    );
+    assert!(stdout_str(&pull_ok).contains("[ok]"));
+    assert_eq!(fs::read_to_string(app_dir.join("main.py")).unwrap(), "v2\n");
+    assert_eq!(
+        fs::read_to_string(app_dir.join("extra/new.txt")).unwrap(),
+        "brand new\n"
+    );
+    assert!(!app_dir.join("legacy/old.txt").exists());
+    assert!(!app_dir.join("legacy").exists(), "empty parent dir should be cleaned up");
+
+    // 4. Status must be clean and commits.json must include v2 commit
+    let status_out = run_sborka_with_home(&app_dir, home.path(), &["status", "--lang", "en"]);
+    assert!(status_out.status.success());
+    assert!(stdout_str(&status_out).contains("Working directory is clean"));
+
+    let commits: Value = serde_json::from_str(
+        &fs::read_to_string(app_dir.join(".sborka/commits.json")).unwrap(),
+    )
+    .unwrap();
+    let arr = commits.as_array().unwrap();
+    assert_eq!(arr.len(), 2);
+    assert_eq!(arr[1]["id"].as_str().unwrap(), "2222222");
+    assert_eq!(arr[1]["parent"].as_str().unwrap(), "1111111");
+
+    let requests = server.join().expect("server thread");
+    assert_eq!(requests.len(), 2);
+}
+
+#[test]
+fn completions_generates_scripts_for_powershell_bash_and_zsh() {
+    let work = TempDir::new().expect("work dir");
+
+    let ps = run_sborka(work.path(), &["completions", "powershell"]);
+    assert!(ps.status.success(), "powershell completions failed: {}", stderr_str(&ps));
+    let ps_out = stdout_str(&ps);
+    assert!(ps_out.contains("Register-ArgumentCompleter"), "ps output: {ps_out}");
+    assert!(ps_out.contains("sborka"));
+
+    let bash = run_sborka(work.path(), &["completions", "bash"]);
+    assert!(bash.status.success(), "bash completions failed: {}", stderr_str(&bash));
+    let bash_out = stdout_str(&bash);
+    assert!(bash_out.contains("_sborka"), "bash output: {bash_out}");
+
+    let zsh = run_sborka(work.path(), &["completions", "zsh"]);
+    assert!(zsh.status.success(), "zsh completions failed: {}", stderr_str(&zsh));
+    let zsh_out = stdout_str(&zsh);
+    assert!(zsh_out.contains("#compdef sborka"), "zsh output: {zsh_out}");
 }

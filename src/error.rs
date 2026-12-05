@@ -11,8 +11,12 @@ pub enum SborkaError {
     AmbiguousCommit(String),
     NoCommitsYet,
     UnsavedChanges,
+    UnsavedChangesPull,
     NotLoggedIn,
     InvalidUrl(String),
+    InvalidSlug(String),
+    TargetDirNotEmpty(String),
+    UnsafePath(String),
     EmptyToken,
     EmptyMessage,
     MissingObject(String),
@@ -66,6 +70,12 @@ impl SborkaError {
                     "You have unsaved changes in your working directory — restore cancelled so you don't lose your work.\nHint: save your work with `sborka commit -m \"...\"` or pass `--force`.",
                 )
                 .to_string(),
+            Self::UnsavedChangesPull => lang
+                .t(
+                    "В рабочей папке есть несохранённые изменения — обновление (pull) отменено, чтобы ты не потерял работу.\nПодсказка: сохрани изменения через `sborka commit -m \"...\"` или добавь флаг `--force`.",
+                    "You have unsaved changes in your working directory — pull cancelled so you don't lose your work.\nHint: save your work with `sborka commit -m \"...\"` or pass `--force`.",
+                )
+                .to_string(),
             Self::NotLoggedIn => lang
                 .t(
                     "Синхронизация ещё не настроена.\nПодсказка: выполни `sborka login` (или `sborka login --token <токен>`).",
@@ -78,6 +88,30 @@ impl SborkaError {
                 ),
                 Lang::En => format!(
                     "Invalid server URL: `{url}`. URL must start with `http://` or `https://`."
+                ),
+            },
+            Self::InvalidSlug(slug) => match lang {
+                Lang::Ru => format!(
+                    "Некорректный slug проекта: `{slug}`."
+                ),
+                Lang::En => format!(
+                    "Invalid project slug: `{slug}`."
+                ),
+            },
+            Self::TargetDirNotEmpty(path) => match lang {
+                Lang::Ru => format!(
+                    "Целевая папка `{path}` уже существует и не пуста. Клонирование отменено, чтобы не перезаписать файлы."
+                ),
+                Lang::En => format!(
+                    "Target directory `{path}` already exists and is not empty. Clone cancelled to avoid overwriting files."
+                ),
+            },
+            Self::UnsafePath(path) => match lang {
+                Lang::Ru => format!(
+                    "Обнаружен небезопасный путь файла с сервера: `{path}` (возможен выход за пределы папки проекта)."
+                ),
+                Lang::En => format!(
+                    "Unsafe file path received from server: `{path}` (potential path traversal outside project directory)."
                 ),
             },
             Self::EmptyToken => lang
@@ -101,8 +135,8 @@ impl SborkaError {
                 ),
             },
             Self::HttpFailed(details) => match lang {
-                Lang::Ru => format!("Не удалось отправить коммит на сервер: {details}"),
-                Lang::En => format!("Failed to push commit to server: {details}"),
+                Lang::Ru => format!("Ошибка запроса к серверу: {details}"),
+                Lang::En => format!("Server request failed: {details}"),
             },
             Self::AuthFailed(details) => match lang {
                 Lang::Ru => format!("Ошибка авторизации: {details}"),

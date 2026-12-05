@@ -1,6 +1,16 @@
-use clap::{Parser, Subcommand};
+use std::path::PathBuf;
+
+use clap::{Parser, Subcommand, ValueEnum};
 
 use crate::i18n::Lang;
+
+/// Supported shells for `sborka completions`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum CompletionShell {
+    Powershell,
+    Bash,
+    Zsh,
+}
 
 /// SBORKA CLI — локальный контроль версий и синхронизация со СБОРКА Болт.
 #[derive(Debug, Parser)]
@@ -94,6 +104,33 @@ pub enum Commands {
         dry_run: bool,
     },
 
+    /// Клонировать проект с платформы СБОРКА / Clone a project from SBORKA hub
+    Clone {
+        /// Slug проекта на платформе / Project slug on the hub
+        slug: String,
+
+        /// Целевая папка (по умолчанию имя проекта) / Target directory (defaults to project name)
+        dir: Option<PathBuf>,
+
+        /// Адрес сервера платформы / Platform server URL override
+        #[arg(long)]
+        url: Option<String>,
+    },
+
+    /// Скачать актуальную версию проекта с платформы / Pull latest project state from the hub
+    Pull {
+        /// Принудительно обновить, перезаписав локальные изменения / Force pull even with unsaved changes
+        #[arg(short = 'f', long)]
+        force: bool,
+    },
+
+    /// Сгенерировать скрипт автодополнения для оболочки / Generate shell completion script
+    Completions {
+        /// Целевая оболочка / Target shell (powershell | bash | zsh)
+        #[arg(value_enum)]
+        shell: CompletionShell,
+    },
+
     /// Проверить или установить обновление sborka-cli / Check for or install updates
     Update {
         /// Только проверить наличие новой версии / Only check if a newer version exists
@@ -156,6 +193,53 @@ mod tests {
                 assert_eq!(url, "https://custom.example.com");
             }
             other => panic!("expected Login command, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn clone_parses_slug_optional_dir_and_url() {
+        let cli = Cli::try_parse_from([
+            "sborka",
+            "clone",
+            "cli-alice-habit-tracker",
+            "my-dir",
+            "--url",
+            "https://hub.example.com",
+        ])
+        .expect("clone should parse");
+        match cli.command {
+            Commands::Clone { slug, dir, url } => {
+                assert_eq!(slug, "cli-alice-habit-tracker");
+                assert_eq!(dir, Some(PathBuf::from("my-dir")));
+                assert_eq!(url.as_deref(), Some("https://hub.example.com"));
+            }
+            other => panic!("expected Clone command, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn pull_parses_force_flag() {
+        let cli_default = Cli::try_parse_from(["sborka", "pull"]).expect("pull should parse");
+        assert!(matches!(cli_default.command, Commands::Pull { force: false }));
+
+        let cli_force =
+            Cli::try_parse_from(["sborka", "pull", "--force"]).expect("pull --force should parse");
+        assert!(matches!(cli_force.command, Commands::Pull { force: true }));
+    }
+
+    #[test]
+    fn completions_parses_all_supported_shells() {
+        for (arg, expected) in [
+            ("powershell", CompletionShell::Powershell),
+            ("bash", CompletionShell::Bash),
+            ("zsh", CompletionShell::Zsh),
+        ] {
+            let cli = Cli::try_parse_from(["sborka", "completions", arg])
+                .expect("completions should parse");
+            match cli.command {
+                Commands::Completions { shell } => assert_eq!(shell, expected),
+                other => panic!("expected Completions command, got {other:?}"),
+            }
         }
     }
 }

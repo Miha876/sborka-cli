@@ -11,6 +11,8 @@ pub struct Config {
     pub created_at: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sync: Option<SyncConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_slug: Option<String>,
 }
 
 /// Remote synchronization settings stored inside `config.json`.
