@@ -8,6 +8,8 @@ use sborka_cli::commands;
 use sborka_cli::error::Result;
 
 fn main() -> ExitCode {
+    commands::update::cleanup_old_binary();
+
     let cli = Cli::parse();
     let lang = cli.lang;
 
@@ -34,5 +36,8 @@ fn dispatch(cli: Cli) -> Result<()> {
         Commands::Restore { hash, force } => commands::restore::run(&cwd, hash, force, lang),
         Commands::Login { token, url } => commands::login::run(&cwd, token, url, lang),
         Commands::Push { dry_run } => commands::push::run(&cwd, dry_run, lang),
+        Commands::Update { check } => commands::update::run(check, lang),
+        Commands::Doctor => commands::doctor::run(&cwd, lang),
+        Commands::Open => commands::open::run(&cwd, lang),
     }
 }

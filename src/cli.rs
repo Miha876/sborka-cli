@@ -77,8 +77,8 @@ pub enum Commands {
         #[arg(long)]
         token: String,
 
-        /// Адрес сервера платформы (например, https://hub.sborka.school) / Platform server URL
-        #[arg(long)]
+        /// Адрес сервера платформы / Platform server URL
+        #[arg(long, default_value = crate::DEFAULT_SERVER_URL)]
         url: String,
     },
 
@@ -88,4 +88,56 @@ pub enum Commands {
         #[arg(long)]
         dry_run: bool,
     },
+
+    /// Проверить или установить обновление sborka-cli / Check for or install updates
+    Update {
+        /// Только проверить наличие новой версии / Only check if a newer version exists
+        #[arg(long)]
+        check: bool,
+    },
+
+    /// Проверить состояние установки и подключения / Run environment diagnostics
+    Doctor,
+
+    /// Открыть страницу проектов СБОРКИ в браузере / Open SBORKA projects page in browser
+    Open,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn login_uses_default_server_url_when_omitted() {
+        let cli = Cli::try_parse_from(["sborka", "login", "--token", "sbk_test_123"])
+            .expect("login without --url should parse");
+        match cli.command {
+            Commands::Login { token, url } => {
+                assert_eq!(token, "sbk_test_123");
+                assert_eq!(url, crate::DEFAULT_SERVER_URL);
+                assert_eq!(url, "https://sborka-iota.vercel.app");
+            }
+            other => panic!("expected Login command, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn login_accepts_custom_url_override() {
+        let cli = Cli::try_parse_from([
+            "sborka",
+            "login",
+            "--token",
+            "sbk_test_123",
+            "--url",
+            "https://custom.example.com",
+        ])
+        .expect("login with custom --url should parse");
+        match cli.command {
+            Commands::Login { token, url } => {
+                assert_eq!(token, "sbk_test_123");
+                assert_eq!(url, "https://custom.example.com");
+            }
+            other => panic!("expected Login command, got {other:?}"),
+        }
+    }
 }

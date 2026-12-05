@@ -42,7 +42,7 @@ pub fn run(dir: &Path, token: String, url: String, lang: Lang) -> Result<()> {
     Ok(())
 }
 
-fn mask_token(token: &str) -> String {
+pub(crate) fn mask_token(token: &str) -> String {
     let chars: Vec<char> = token.chars().collect();
     if chars.len() <= 6 {
         return "*".repeat(chars.len());

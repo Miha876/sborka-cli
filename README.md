@@ -18,8 +18,11 @@ The Windows distribution is a single approximately **3.2 MB** `sborka.exe` with 
 | `log` | `[-n, --limit <number>]` | Show commit history, optionally limited to a number of entries. |
 | `diff` | `[hash] [other_hash]` | Compare the working tree with the latest commit, inspect one commit, or compare two commits. |
 | `restore` | `<hash> [-f, --force]` | Restore the working tree to a commit; `--force` allows restoring over unsaved changes. |
-| `login` | `--token <token> --url <url>` | Configure the access token and school platform URL. |
+| `login` | `--token <token> [--url <url>]` | Configure the access token and optional platform URL (defaults to `https://sborka-iota.vercel.app`). |
 | `push` | `[--dry-run]` | Push the latest commit to the platform or print its JSON payload without sending it. |
+| `update` | `[--check]` | Check for a newer GitHub Release or self-update `sborka.exe`. |
+| `doctor` | — | Run a diagnostic checklist (version, `.sborka` repo, token/URL, server ping). |
+| `open` | — | Open the SBORKA projects page (`<url>/projects`) in your browser. |
 
 Use the global `--lang <ru|en>` option to select the interface language. Russian is the default:
 
@@ -41,10 +44,19 @@ sborka log --limit 5
 To configure submission to the school platform:
 
 ```console
-sborka login --token <token> --url https://hub.sborka.school
+sborka login --token <token>
+sborka doctor
 sborka push --dry-run
 sborka push
 ```
+
+## Quick install (Windows, PowerShell)
+
+```powershell
+irm https://raw.githubusercontent.com/Miha876/sborka-cli/main/install.ps1 | iex
+```
+
+The installer downloads the latest `sborka.exe` into `%LOCALAPPDATA%\sborka\bin`, adds it to your user `PATH` (no administrator rights required), and prints the installed version. Restart your terminal after installation.
 
 ## Install from GitHub Releases
 

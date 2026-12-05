@@ -1,8 +1,11 @@
 pub mod commit;
 pub mod diff;
+pub mod doctor;
 pub mod init;
 pub mod log;
 pub mod login;
+pub mod open;
 pub mod push;
 pub mod restore;
 pub mod status;
+pub mod update;

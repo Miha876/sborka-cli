@@ -240,3 +240,27 @@ fn friendly_errors_for_common_mistakes() {
     assert!(!out.status.success());
     assert!(stderr_str(&out).contains("пустым"));
 }
+
+#[test]
+fn login_without_url_uses_default_sborka_url() {
+    let tmp = TempDir::new().expect("tempdir");
+    let root = tmp.path();
+
+    assert!(run_sborka(root, &["init", "default-url-app"]).status.success());
+
+    let out = run_sborka(root, &["login", "--token", "sbk_student_token"]);
+    assert!(
+        out.status.success(),
+        "login without --url failed: {}",
+        stderr_str(&out)
+    );
+
+    let cfg: Value =
+        serde_json::from_str(&fs::read_to_string(root.join(".sborka/config.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        cfg["sync"]["url"].as_str().unwrap(),
+        "https://sborka-iota.vercel.app"
+    );
+    assert_eq!(cfg["sync"]["token"].as_str().unwrap(), "sbk_student_token");
+}
