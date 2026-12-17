@@ -10,7 +10,7 @@ use crate::i18n::Lang;
 use crate::ignore_walk::scan_working_tree;
 use crate::model::{CommitStats, Config, SyncConfig};
 use crate::remote::{
-    build_snapshot_commit, fetch_hub_project, resolve_default_clone_dir_name,
+    build_snapshot_commit, decode_remote_file, fetch_hub_project, resolve_default_clone_dir_name,
     validate_safe_rel_path, validate_slug,
 };
 use crate::storage::{default_author, load_global_auth, Repository, OBJECTS_DIR, SBORKA_DIR};
@@ -66,11 +66,12 @@ pub fn run(
     let response = fetch_hub_project(&clean_url, &token, &clean_slug)?;
     let project = response.project;
 
-    // Validate all remote file paths BEFORE touching the local filesystem.
-    let mut validated_files: Vec<(PathBuf, &[u8])> = Vec::with_capacity(project.files.len());
+    // Validate all remote file paths and decode contents BEFORE touching the local filesystem.
+    let mut validated_files: Vec<(PathBuf, Vec<u8>)> = Vec::with_capacity(project.files.len());
     for file in &project.files {
         let (rel_path, _norm) = validate_safe_rel_path(&file.path)?;
-        validated_files.push((rel_path, file.content.as_bytes()));
+        let bytes = decode_remote_file(file)?;
+        validated_files.push((rel_path, bytes));
     }
 
     let target_dir = match dir {

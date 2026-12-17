@@ -10,8 +10,8 @@ use crate::i18n::Lang;
 use crate::ignore_walk::scan_working_tree;
 use crate::model::CommitStats;
 use crate::remote::{
-    build_snapshot_commit, cleanup_empty_parents, fetch_hub_project, validate_safe_rel_path,
-    validate_slug,
+    build_snapshot_commit, cleanup_empty_parents, decode_remote_file, fetch_hub_project,
+    validate_safe_rel_path, validate_slug,
 };
 use crate::storage::{compare_snapshots, resolve_sync_config, Repository};
 
@@ -77,11 +77,12 @@ pub fn run(dir: &Path, force: bool, lang: Lang) -> Result<()> {
     let response = fetch_hub_project(&sync.url, &sync.token, &slug)?;
     let project = response.project;
 
-    // Validate all remote file paths BEFORE modifying local files.
+    // Validate all remote file paths and decode contents BEFORE modifying local files.
     let mut remote_files: BTreeMap<String, (PathBuf, Vec<u8>)> = BTreeMap::new();
     for file in &project.files {
         let (rel_path, norm) = validate_safe_rel_path(&file.path)?;
-        remote_files.insert(norm, (rel_path, file.content.as_bytes().to_vec()));
+        let bytes = decode_remote_file(file)?;
+        remote_files.insert(norm, (rel_path, bytes));
     }
 
     // Remove tracked (or working non-ignored on --force) files that no longer exist on the server.

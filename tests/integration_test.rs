@@ -1,11 +1,14 @@
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Command, Output};
 use std::thread;
 
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use base64::Engine as _;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
 fn sborka_bin() -> &'static str {
@@ -712,4 +715,322 @@ fn completions_generates_scripts_for_powershell_bash_and_zsh() {
     assert!(zsh.status.success(), "zsh completions failed: {}", stderr_str(&zsh));
     let zsh_out = stdout_str(&zsh);
     assert!(zsh_out.contains("#compdef sborka"), "zsh output: {zsh_out}");
+}
+
+fn test_sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(digest.len() * 2);
+    for b in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+/// Spawns a stateful mock Hub server implementing `POST /api/hub/push` and
+/// `GET /api/hub/projects/<slug>` with base64 binary storage and SHA-256 verification.
+fn spawn_stateful_binary_mock_hub(
+    expected_requests: usize,
+    slug: &'static str,
+) -> (String, thread::JoinHandle<Vec<Value>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind stateful mock hub");
+    let port = listener.local_addr().unwrap().port();
+    let base_url = format!("http://127.0.0.1:{port}");
+
+    let handle = thread::spawn(move || {
+        let mut stored_project: Option<Value> = None;
+        let mut captured_pushes: Vec<Value> = Vec::new();
+
+        for _ in 0..expected_requests {
+            let (mut stream, _) = listener.accept().expect("accept client");
+            let mut reader = BufReader::new(stream.try_clone().expect("clone stream"));
+
+            let mut request_line = String::new();
+            reader.read_line(&mut request_line).expect("read request line");
+
+            let mut content_length = 0usize;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).expect("read header");
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    break;
+                }
+                if let Some((k, v)) = trimmed.split_once(':') {
+                    if k.eq_ignore_ascii_case("content-length") {
+                        content_length = v.trim().parse::<usize>().unwrap_or(0);
+                    }
+                }
+            }
+
+            let mut body_bytes = vec![0u8; content_length];
+            if content_length > 0 {
+                reader.read_exact(&mut body_bytes).expect("read request body");
+            }
+
+            let req_trimmed = request_line.trim();
+            let (status, resp_body) = if req_trimmed.starts_with("POST /api/hub/push ") {
+                let payload: Value =
+                    serde_json::from_slice(&body_bytes).expect("valid push JSON");
+                let project_name = payload["project"].as_str().unwrap().to_string();
+                let commit = &payload["commit"];
+                let objects = payload["objects"].as_object().unwrap();
+                let files_map = commit["files"].as_object().unwrap();
+
+                let mut download_files = Vec::new();
+                for (path, entry) in files_map {
+                    let sha = entry["sha256"].as_str().unwrap();
+                    let obj = objects.get(sha).expect("object for sha256");
+                    let encoding = obj["encoding"].as_str().unwrap_or("utf-8");
+                    let data = obj["data"].as_str().unwrap();
+
+                    let raw_bytes = if encoding == "base64" {
+                        BASE64_STANDARD.decode(data).expect("valid base64 from CLI")
+                    } else {
+                        data.as_bytes().to_vec()
+                    };
+                    let computed_sha = test_sha256_hex(&raw_bytes);
+                    assert_eq!(
+                        computed_sha, sha,
+                        "server-side sha256 check failed for {path}"
+                    );
+
+                    download_files.push(json!({
+                        "path": path,
+                        "content": data,
+                        "encoding": encoding,
+                        "sha256": computed_sha,
+                        "size": raw_bytes.len(),
+                    }));
+                }
+
+                let commit_id = commit["id"].as_str().unwrap().to_string();
+                let latest_commit = json!({
+                    "id": commit_id,
+                    "message": commit["message"].as_str().unwrap(),
+                    "createdAt": commit["timestamp"].as_str().unwrap(),
+                    "author": commit["author"].as_str().unwrap(),
+                });
+
+                let created = stored_project.is_none();
+                stored_project = Some(json!({
+                    "project": {
+                        "slug": slug,
+                        "name": project_name,
+                        "description": "Binary test repo",
+                        "author": {
+                            "id": "cli-alice",
+                            "name": commit["author"].as_str().unwrap(),
+                            "username": "alice"
+                        },
+                        "updatedAt": commit["timestamp"].as_str().unwrap(),
+                        "latestCommit": latest_commit,
+                        "files": download_files,
+                    },
+                    "commits": [latest_commit],
+                }));
+                captured_pushes.push(payload);
+
+                (
+                    if created { "201 Created" } else { "200 OK" },
+                    json!({
+                        "ok": true,
+                        "projectId": slug,
+                        "commitId": commit_id,
+                        "url": "/projects"
+                    })
+                    .to_string(),
+                )
+            } else if req_trimmed.starts_with(&format!("GET /api/hub/projects/{slug} ")) {
+                let snapshot = stored_project
+                    .clone()
+                    .expect("project must be pushed before GET");
+                ("200 OK", snapshot.to_string())
+            } else {
+                ("404 Not Found", json!({ "error": "unexpected route" }).to_string())
+            };
+
+            let resp = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                resp_body.len()
+            );
+            stream.write_all(resp.as_bytes()).expect("write response");
+            stream.flush().expect("flush response");
+        }
+
+        captured_pushes
+    });
+
+    (base_url, handle)
+}
+
+#[test]
+fn binary_png_roundtrip_push_clone_pull_preserves_bytes_and_sha256() {
+    let home = TempDir::new().expect("temp home");
+    let src_dir = TempDir::new().expect("source repo dir");
+    let clone_parent = TempDir::new().expect("clone parent dir");
+
+    // Binary PNG v1 with real PNG signature (`\x89PNG\r\n\x1a\n`), NUL bytes, and all byte values 0..=255.
+    let mut png_v1: Vec<u8> = vec![
+        0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, // PNG magic header
+        0x00, 0x00, 0x00, 0x0d, b'I', b'H', b'D', b'R', // IHDR chunk
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, // 1x1
+        0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89,
+    ];
+    png_v1.extend(0u8..=255u8);
+    png_v1.extend_from_slice(&[0x00, 0x00, 0x00, 0x00, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82]);
+    let png_v1_sha = test_sha256_hex(&png_v1);
+
+    // Binary PNG v2 (updated payload + extra non-UTF8 bytes).
+    let mut png_v2 = png_v1.clone();
+    png_v2.extend_from_slice(&[0xff, 0xfe, 0x00, 0x80, 0x7f, 0xde, 0xad, 0xbe, 0xef]);
+    let png_v2_sha = test_sha256_hex(&png_v2);
+    assert_ne!(png_v1_sha, png_v2_sha);
+
+    let (base_url, server) = spawn_stateful_binary_mock_hub(4, "cli-alice-pixel-art");
+
+    // 1. Initialize source repo, add binary PNG + UTF-8 text file, commit & push.
+    let out = run_sborka_with_home(
+        src_dir.path(),
+        home.path(),
+        &["init", "pixel-art", "--author", "Алиса"],
+    );
+    assert!(out.status.success(), "init failed: {}", stderr_str(&out));
+
+    fs::create_dir_all(src_dir.path().join("assets")).unwrap();
+    fs::write(src_dir.path().join("assets/logo.png"), &png_v1).unwrap();
+    fs::write(
+        src_dir.path().join("index.html"),
+        "<!doctype html><h1>Привет, СБОРКА!</h1>\n",
+    )
+    .unwrap();
+
+    let out = run_sborka_with_home(
+        src_dir.path(),
+        home.path(),
+        &["commit", "-m", "Add binary PNG v1"],
+    );
+    assert!(out.status.success(), "commit v1 failed: {}", stderr_str(&out));
+
+    let out = run_sborka_with_home(
+        src_dir.path(),
+        home.path(),
+        &["login", "--token", "sbk_binary_test_tok", "--url", &base_url],
+    );
+    assert!(out.status.success(), "login failed: {}", stderr_str(&out));
+
+    let out = run_sborka_with_home(src_dir.path(), home.path(), &["push", "--lang", "en"]);
+    assert!(
+        out.status.success(),
+        "push v1 failed: stdout={} stderr={}",
+        stdout_str(&out),
+        stderr_str(&out)
+    );
+
+    // 2. Clone into a fresh directory and verify exact bytes, SHA-256, object store, and clean status.
+    let out = run_sborka_with_home(
+        clone_parent.path(),
+        home.path(),
+        &["clone", "cli-alice-pixel-art", "--lang", "en"],
+    );
+    assert!(
+        out.status.success(),
+        "clone failed: stdout={} stderr={}",
+        stdout_str(&out),
+        stderr_str(&out)
+    );
+
+    let cloned_dir = clone_parent.path().join("pixel-art");
+    let cloned_png_v1 = fs::read(cloned_dir.join("assets/logo.png")).expect("read cloned png");
+    assert_eq!(cloned_png_v1, png_v1, "cloned PNG v1 bytes must match 1-to-1");
+    assert_eq!(
+        test_sha256_hex(&cloned_png_v1),
+        png_v1_sha,
+        "cloned PNG v1 SHA-256 must match 1-to-1"
+    );
+    assert_eq!(
+        fs::read(cloned_dir.join(".sborka/objects").join(&png_v1_sha))
+            .expect("read cloned object"),
+        png_v1,
+        "cloned .sborka/objects/<sha256> must hold raw PNG v1 bytes"
+    );
+    assert_eq!(
+        fs::read_to_string(cloned_dir.join("index.html")).unwrap(),
+        "<!doctype html><h1>Привет, СБОРКА!</h1>\n"
+    );
+
+    let status_after_clone =
+        run_sborka_with_home(&cloned_dir, home.path(), &["status", "--lang", "en"]);
+    assert!(status_after_clone.status.success());
+    assert!(
+        stdout_str(&status_after_clone).contains("Working directory is clean"),
+        "expected clean status after clone, got: {}",
+        stdout_str(&status_after_clone)
+    );
+
+    // 3. Update PNG to v2 in source repo, commit & push.
+    fs::write(src_dir.path().join("assets/logo.png"), &png_v2).unwrap();
+    let out = run_sborka_with_home(
+        src_dir.path(),
+        home.path(),
+        &["commit", "-m", "Update binary PNG to v2"],
+    );
+    assert!(out.status.success(), "commit v2 failed: {}", stderr_str(&out));
+
+    let out = run_sborka_with_home(src_dir.path(), home.path(), &["push", "--lang", "en"]);
+    assert!(
+        out.status.success(),
+        "push v2 failed: stdout={} stderr={}",
+        stdout_str(&out),
+        stderr_str(&out)
+    );
+
+    // 4. Pull in cloned repo and verify exact v2 bytes, SHA-256, object store, and clean status.
+    let out = run_sborka_with_home(&cloned_dir, home.path(), &["pull", "--lang", "en"]);
+    assert!(
+        out.status.success(),
+        "pull v2 failed: stdout={} stderr={}",
+        stdout_str(&out),
+        stderr_str(&out)
+    );
+
+    let pulled_png_v2 = fs::read(cloned_dir.join("assets/logo.png")).expect("read pulled png");
+    assert_eq!(pulled_png_v2, png_v2, "pulled PNG v2 bytes must match 1-to-1");
+    assert_eq!(
+        test_sha256_hex(&pulled_png_v2),
+        png_v2_sha,
+        "pulled PNG v2 SHA-256 must match 1-to-1"
+    );
+    assert_eq!(
+        fs::read(cloned_dir.join(".sborka/objects").join(&png_v2_sha))
+            .expect("read pulled object"),
+        png_v2,
+        "pulled .sborka/objects/<sha256> must hold raw PNG v2 bytes"
+    );
+
+    let status_after_pull =
+        run_sborka_with_home(&cloned_dir, home.path(), &["status", "--lang", "en"]);
+    assert!(status_after_pull.status.success());
+    assert!(
+        stdout_str(&status_after_pull).contains("Working directory is clean"),
+        "expected clean status after pull, got: {}",
+        stdout_str(&status_after_pull)
+    );
+
+    // 5. Verify pushed payloads actually used `encoding: "base64"` for the PNG and `"utf-8"` for HTML.
+    let pushes = server.join().expect("stateful mock hub thread");
+    assert_eq!(pushes.len(), 2);
+    assert_eq!(
+        pushes[0]["objects"][&png_v1_sha]["encoding"].as_str(),
+        Some("base64")
+    );
+    assert_eq!(
+        pushes[1]["objects"][&png_v2_sha]["encoding"].as_str(),
+        Some("base64")
+    );
+    let html_sha = test_sha256_hex("<!doctype html><h1>Привет, СБОРКА!</h1>\n".as_bytes());
+    assert_eq!(
+        pushes[0]["objects"][&html_sha]["encoding"].as_str(),
+        Some("utf-8")
+    );
 }

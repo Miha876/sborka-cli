@@ -1,14 +1,24 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use base64::Engine as _;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
+use crate::diff_util::is_binary;
 use crate::error::{Result, SborkaError};
-use crate::model::{Commit, CommitStats, FileEntry};
+use crate::model::{Commit, CommitStats, FileEntry, PushObject};
 use crate::storage::{sha256_hex, SBORKA_DIR};
+
+/// Maximum raw file size supported for push/clone/pull (5 MiB).
+pub const MAX_REMOTE_FILE_BYTES: usize = 5 * 1024 * 1024;
+/// Maximum JSON response body size accepted from the hub API (32 MiB).
+const MAX_HUB_RESPONSE_BYTES: u64 = 32 * 1024 * 1024;
 
 /// Response from `GET <server_url>/api/hub/projects/<slug>`.
 #[derive(Debug, Clone, Deserialize)]
@@ -67,6 +77,8 @@ pub struct HubProjectFile {
     pub path: String,
     #[serde(default)]
     pub content: String,
+    #[serde(default)]
+    pub encoding: Option<String>,
     #[serde(default)]
     pub sha256: Option<String>,
     #[serde(default)]
@@ -172,6 +184,134 @@ pub fn resolve_default_clone_dir_name(project_name: &str, slug: &str) -> String 
     }
 }
 
+/// Encodes raw file bytes from `.sborka/objects/<sha256>` for `POST /api/hub/push`.
+///
+/// Text UTF-8 files (without NUL bytes) are sent with `encoding: "utf-8"`.
+/// Binary files (invalid UTF-8 or containing a NUL byte) are encoded as standard base64
+/// with `encoding: "base64"`.
+pub fn encode_push_object(path_hint: &str, raw: &[u8]) -> Result<PushObject> {
+    if raw.len() > MAX_REMOTE_FILE_BYTES {
+        return Err(SborkaError::HttpFailed(format!(
+            "file `{path_hint}` exceeds maximum allowed size of 5 MB ({} bytes)",
+            raw.len()
+        )));
+    }
+
+    if is_binary(raw) {
+        return Ok(PushObject {
+            encoding: "base64".to_string(),
+            data: BASE64_STANDARD.encode(raw),
+        });
+    }
+
+    let text = std::str::from_utf8(raw).map_err(|err| {
+        SborkaError::HttpFailed(format!("failed to read `{path_hint}` as UTF-8: {err}"))
+    })?;
+    Ok(PushObject {
+        encoding: "utf-8".to_string(),
+        data: text.to_string(),
+    })
+}
+
+fn is_sha256_hex(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Decodes a remote `HubProjectFile` into exact raw bytes, verifying size and SHA-256 integrity.
+pub fn decode_remote_file(file: &HubProjectFile) -> Result<Vec<u8>> {
+    let encoding = file
+        .encoding
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("utf-8");
+
+    match encoding {
+        "" | "utf-8" | "utf8" => {
+            let bytes = file.content.as_bytes().to_vec();
+            if bytes.len() > MAX_REMOTE_FILE_BYTES {
+                return Err(SborkaError::HttpFailed(format!(
+                    "file `{}` exceeds maximum allowed size of 5 MB ({} bytes)",
+                    file.path,
+                    bytes.len()
+                )));
+            }
+            if let Some(expected) = file
+                .sha256
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| is_sha256_hex(s))
+            {
+                let actual = sha256_hex(&bytes);
+                if !actual.eq_ignore_ascii_case(expected) {
+                    return Err(SborkaError::HttpFailed(format!(
+                        "SHA-256 mismatch for `{}`: expected {expected}, got {actual}",
+                        file.path
+                    )));
+                }
+            }
+            Ok(bytes)
+        }
+        "base64" => {
+            let compact: Cow<'_, str> = if file.content.bytes().any(|b| b.is_ascii_whitespace()) {
+                Cow::Owned(
+                    file.content
+                        .chars()
+                        .filter(|c| !c.is_ascii_whitespace())
+                        .collect(),
+                )
+            } else {
+                Cow::Borrowed(file.content.as_str())
+            };
+
+            let bytes = BASE64_STANDARD.decode(compact.as_bytes()).map_err(|err| {
+                SborkaError::HttpFailed(format!(
+                    "invalid base64 payload for `{}`: {err}",
+                    file.path
+                ))
+            })?;
+
+            if bytes.len() > MAX_REMOTE_FILE_BYTES {
+                return Err(SborkaError::HttpFailed(format!(
+                    "binary file `{}` exceeds maximum allowed size of 5 MB ({} bytes)",
+                    file.path,
+                    bytes.len()
+                )));
+            }
+
+            if let Some(expected_size) = file.size {
+                if expected_size != bytes.len() as u64 {
+                    return Err(SborkaError::HttpFailed(format!(
+                        "size mismatch for binary file `{}`: expected {expected_size} bytes, decoded {} bytes",
+                        file.path,
+                        bytes.len()
+                    )));
+                }
+            }
+
+            if let Some(expected) = file
+                .sha256
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let actual = sha256_hex(&bytes);
+                if !actual.eq_ignore_ascii_case(expected) {
+                    return Err(SborkaError::HttpFailed(format!(
+                        "SHA-256 mismatch for binary file `{}`: expected {expected}, got {actual}",
+                        file.path
+                    )));
+                }
+            }
+
+            Ok(bytes)
+        }
+        other => Err(SborkaError::HttpFailed(format!(
+            "unsupported file encoding `{other}` for `{}`",
+            file.path
+        ))),
+    }
+}
+
 /// Fetches a project and its files from `GET <server_url>/api/hub/projects/<slug>`.
 pub fn fetch_hub_project(
     server_url: &str,
@@ -197,7 +337,10 @@ pub fn fetch_hub_project(
 
     match response {
         Ok(resp) => {
-            let body = resp.into_string()?;
+            let mut body = String::new();
+            resp.into_reader()
+                .take(MAX_HUB_RESPONSE_BYTES)
+                .read_to_string(&mut body)?;
             let parsed: HubProjectResponse = serde_json::from_str(&body)?;
             Ok(parsed)
         }
@@ -411,5 +554,71 @@ mod tests {
             extract_error_detail(502, "Bad Gateway"),
             "HTTP 502 — Bad Gateway"
         );
+    }
+
+    #[test]
+    fn encode_push_object_distinguishes_text_and_binary() {
+        let text = encode_push_object("main.py", b"print('hi')\n").expect("encode utf-8");
+        assert_eq!(text.encoding, "utf-8");
+        assert_eq!(text.data, "print('hi')\n");
+
+        // PNG header contains non-UTF-8 bytes (0x89) and NUL bytes.
+        let png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\xff";
+        let bin = encode_push_object("logo.png", png).expect("encode binary");
+        assert_eq!(bin.encoding, "base64");
+        assert_eq!(BASE64_STANDARD.decode(&bin.data).expect("valid base64"), png);
+
+        // Valid UTF-8 containing a NUL byte must also use base64.
+        let with_nul = b"hello\0world";
+        let nul_obj = encode_push_object("data.bin", with_nul).expect("encode nul");
+        assert_eq!(nul_obj.encoding, "base64");
+        assert_eq!(
+            BASE64_STANDARD.decode(&nul_obj.data).expect("valid base64"),
+            with_nul
+        );
+
+        // File exceeding 5 MiB must be rejected.
+        let oversized = vec![0u8; MAX_REMOTE_FILE_BYTES + 1];
+        assert!(encode_push_object("huge.bin", &oversized).is_err());
+    }
+
+    #[test]
+    fn decode_remote_file_handles_utf8_and_base64_with_integrity_checks() {
+        let text_file = HubProjectFile {
+            path: "readme.md".to_string(),
+            content: "Привет!\n".to_string(),
+            encoding: None,
+            sha256: Some(sha256_hex("Привет!\n".as_bytes())),
+            size: Some("Привет!\n".len() as u64),
+        };
+        assert_eq!(
+            decode_remote_file(&text_file).expect("decode utf-8"),
+            "Привет!\n".as_bytes()
+        );
+
+        let png: Vec<u8> = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff, 0x42];
+        let png_sha = sha256_hex(&png);
+        let bin_file = HubProjectFile {
+            path: "assets/icon.png".to_string(),
+            content: BASE64_STANDARD.encode(&png),
+            encoding: Some("base64".to_string()),
+            sha256: Some(png_sha.clone()),
+            size: Some(png.len() as u64),
+        };
+        assert_eq!(decode_remote_file(&bin_file).expect("decode base64"), png);
+
+        // Corrupted sha256 must fail.
+        let bad_sha_file = HubProjectFile {
+            sha256: Some("0".repeat(64)),
+            ..bin_file.clone()
+        };
+        assert!(decode_remote_file(&bad_sha_file).is_err());
+
+        // Invalid base64 must fail.
+        let bad_b64_file = HubProjectFile {
+            content: "!!!not-base64!!!".to_string(),
+            ..bin_file
+        };
+        assert!(decode_remote_file(&bad_b64_file).is_err());
     }
 }

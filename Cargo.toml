@@ -1,6 +1,6 @@
 [package]
 name = "sborka-cli"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2021"
 description = "Lightweight local version control CLI in Rust for SBORKA"
 authors = ["Miha876"]
@@ -12,6 +12,7 @@ name = "sborka"
 path = "src/main.rs"
 
 [dependencies]
+base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
 clap_complete = "4"

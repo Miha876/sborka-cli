@@ -818,8 +818,9 @@ dependencies = [
 
 [[package]]
 name = "sborka-cli"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
+ "base64",
  "chrono",
  "clap",
  "clap_complete",

@@ -5,8 +5,9 @@ use owo_colors::OwoColorize;
 
 use crate::error::{Result, SborkaError};
 use crate::i18n::Lang;
-use crate::model::{PushObject, PushPayload};
-use crate::storage::{bytes_to_hex, resolve_sync_config, Repository};
+use crate::model::PushPayload;
+use crate::remote::encode_push_object;
+use crate::storage::{resolve_sync_config, Repository};
 
 pub fn run(dir: &Path, dry_run: bool, lang: Lang) -> Result<()> {
     let repo = Repository::open(dir)?;
@@ -18,21 +19,12 @@ pub fn run(dir: &Path, dry_run: bool, lang: Lang) -> Result<()> {
 
     // Collect deduplicated objects referenced by the latest commit.
     let mut objects = BTreeMap::new();
-    for entry in latest.files.values() {
+    for (file_path, entry) in &latest.files {
         if objects.contains_key(&entry.sha256) {
             continue;
         }
         let raw = repo.read_object(&entry.sha256)?;
-        let push_obj = match String::from_utf8(raw) {
-            Ok(text) => PushObject {
-                encoding: "utf-8".to_string(),
-                data: text,
-            },
-            Err(err) => PushObject {
-                encoding: "hex".to_string(),
-                data: bytes_to_hex(err.as_bytes()),
-            },
-        };
+        let push_obj = encode_push_object(file_path, &raw)?;
         objects.insert(entry.sha256.clone(), push_obj);
     }
 
